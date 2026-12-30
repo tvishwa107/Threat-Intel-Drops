@@ -18,11 +18,11 @@ npx deobfuscator 44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e
 ## REVERSE ENGINEERING THE JS SAMPLE
 
 From the new file, we can almost instantly see suggestions of the family/backdoor being used: 
-8085/8086/8087 - Ports are consistent with ![previously documented OTTERCOOKIE infrastructure](Ottercookie.md)
+8085/8086/8087 - Ports are consistent with [previously documented OTTERCOOKIE infrastructure](Ottercookie.md).
 
 We can also see the use of socket.io, and several imports confirming NodeJS (a runtime frequently leveraged in this campaign). If some of the required packages are missing, the script installs them. 
 
-![Sample Installing NPM Packages](img/nodejs_socket_io_pkg_install.png)
+![Sample Installing Necessary NPM Packages](img/nodejs_socket_io_pkg_install.png)
 
 As we go through it, we can see a crucial feature of this script - it expects to be cross-platform, and attempts to perform the same activities whether on Linux, Mac, Windows, or even WSL, and it checks for each of these. 
 
@@ -31,9 +31,10 @@ Main features - drops 3 files, each of which has a separate purpose and effectiv
 
 ![Ottercookie Backdoor Organization](img/ottercookie_organization.png)
 
-1. pid.1.1.lock - ldbScript: NodeJS script, steals waller/browser data and sends to port 8085 on the C2
-
-- Steals cryptowallet browser extension data
+- **pid.1.1.lock - ldbScript:** *NodeJS script, steals waller/browser data and sends to port 8085 on the C2*
+    - Attempts to recover browser credentials using platform-specific decryption mechanisms, using powershell for DPAPI decryption of master keys on windows, secret-tool\python's secretstorage on linux, security find-generic-password on MAC. 
+    - Steals login.keychain-db on MAC, and uploads Brave Wallet if present. 
+    - Steals cryptowallet browser extension data, some interesting wallets below
 
 |Wallet Name| Extension ID| 
 | :---: | :---: |
@@ -45,24 +46,21 @@ Main features - drops 3 files, each of which has a separate purpose and effectiv
 |Bitget / BitKeep|jiidiaalihmmhddjgbnbgdfflelocpak||
 |Polkadot.js|mopnmbcafieddcagagdcbnhejhlodfdd||
 
-- Attempts to recover browser credentials using platform-specific decryption mechanisms, using powershell for DPAPI decryption of master keys on windows, secret-tool\python's secretstorage on linux, security find-generic-password on MAC. 
-- Steals login.keychain-db on MAC, and uploads Brave Wallet if present. 
 
-
-2. pid.1.2.lock - autouploadScript: NodeJS Script, used for exfiltration of files to port 8086 on the C2. 
-- Prioritizes development project folders - GoogleDrive/OneDrive, coding projects or development directories, other than the usual Desktop/Documents/Downloads
-- Targeted files have to be under 5MB, and particularly, .config, .env, crypto-wallet files, cert files (.pem, .pfx, etc.) recovery and backup files, RSA-keys, various document files (.docx, .pdf, .db, .sqlite-db, ".old",".orig",".save",".swp"), screenshot files, images, markdown, and yaml files, among others.
-- Runs powershell commands using Get-CimInstace or Get-PSDrive to get target drives
-- Maintains a per-victim inventory of received files, by validating uploaded file metadata using HMAC-SHA256 rather than only validating contents using sha256. 
+- **pid.1.2.lock - autouploadScript:** *NodeJS Script, used for exfiltration of files to port 8086 on the C2.*
+    - Prioritizes development project folders - GoogleDrive/OneDrive, coding projects or development directories, other than the usual Desktop/Documents/Downloads
+    - Targeted files have to be under 5MB, and particularly, .config, .env, crypto-wallet files, cert files (.pem, .pfx, etc.) recovery and backup files, RSA-keys, various document files (.docx, .pdf, .db, .sqlite-db, ".old",".orig",".save",".swp"), screenshot files, images, markdown, and yaml files, among others.
+    - Runs powershell commands using Get-CimInstace or Get-PSDrive to get target drives
+    - Maintains a per-victim inventory of received files, by validating uploaded file metadata using HMAC-SHA256 rather than only validating contents using sha256. 
 
 
 
-3) pid.1.3.lock - socketScript; NodeJS Script, used to communication with the C2 on port 8087
-- Installs socket.io-client for communication with the C2 by sending host info to /api/notify
-- Implant converts its configured HTTP(S) C2 URL into a corresponding WebSocket (WS/WSS) URL for Socket.IO-based communication. All five analyzed samples specify HTTP endpoints, resulting in unencrypted WebSocket connections, and all observed remote command functionality is handled through this channel
-- Collect ClipBoard content
-- Execute arbitrary commands from C2, up to a maximum buffer size of 300MB
-- Code 102 - Directory listing, Code 107 - upload specific file to /api/upload-file endpoint, Code 108 - Upload immediate children to ldb-server, max file size 25MB
+- **pid.1.3.lock aka socketScript:** *Node.js script, used to communicate with the C2 on port 8087.*
+    - Installs socket.io-client for communication with the C2 by sending host info to /api/notify
+    - Implant converts its configured HTTP(S) C2 URL into a corresponding WebSocket (WS/WSS) URL for Socket.IO-based communication. All five analyzed samples specify HTTP endpoints, resulting in unencrypted WebSocket connections, and all observed remote command functionality is handled through this channel
+    - Collect ClipBoard content
+    - Execute arbitrary commands from C2, up to a maximum buffer size of 300MB
+    - Code 102 - Directory listing, Code 107 - upload specific file to /api/upload-file endpoint, Code 108 - Upload immediate children to ldb-server, max file size 25MB
 
 
 ## SIMILAR SAMPLE ANALYSIS
@@ -246,7 +244,7 @@ fidv2="OonlH3QIFgzRrVY0SjLy3coDcX6wvWu1" && port="8087" && asn="14956"
 ![VT Results for 167.88.172.174](img/vt_result_167_88_172_174.png)
 
 
-![New IOCs from FOFA/Modat](img/new_new_iocs.png)
+![New IOCs from FOFA/Modat](img/net_new_iocs.png)
 
 
 There's many ways to find more IOCs, and even the leads I've shown here are far from fully explored - feel free to tease them all the way to the end and uncover more infrastructure.
