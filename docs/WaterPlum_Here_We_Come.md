@@ -1,21 +1,35 @@
-# Hunting the Contagious Interviewers/WaterPlum
-
-The objective of this investigation is to demonstrate an end-to-end malware hunting methodology:
-1. Reverse engineer a malware sample to understand its capabilities and extract actionable artifacts.
-2. Identify related samples and assess similarities and differences.
-3. Develop detection and hunting rules at different stages of analysis.
-4. Pivot from malware-derived indicators to discover associated infrastructure.
+# Hunting the Contagious Interviewers
 
 
-For our initial analysis, we can pull up a Javascript sample from Malware Bazaar (bazaar.abuse.ch) tagged as Contagious Interview (44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e0). 
-We can see this one is heavily obfuscated using techniques consistent using obfuscator.io, which is very on-brand for this type of attack. It's exceptionally difficult to read as is, but we will use the npm project Synchrony which can can reverse many of these obfuscation transformations. 
+## Executive Summary
+- Analyzed five obfuscated JavaScript implants associated with the Contagious Interview campaign, also known as WaterPlum.
+- Identified a consistent three-module architecture responsible for credential collection, filesystem collection and remote command execution.
+- Observed configuration differences across otherwise closely related samples, supporting previous assessments of operational segmentation.
+- Developed two YARA rules covering different stages of malware analysis.
+- Identified four malware-embedded C2 addresses and 22 additional candidate infrastructure addresses through infrastructure hunting.
+
+
+## Scope And Methodology
+The objective of this investigation is to demonstrate an end-to-end malware hunting methodology:  
+1. Reverse engineer a malware sample to understand its capabilities and extract actionable artifacts.  
+2. Identify related samples and assess similarities and differences.  
+3. Develop detection and hunting rules at different stages of analysis.  
+4. Pivot from malware-derived indicators to discover associated infrastructure.  
+
+Let's get started! 
+ 
+
+
+
+For our initial analysis, we can pull up a JavaScript sample from MalwareBazaar (bazaar.abuse.ch) tagged as Contagious Interview (44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e0). 
+We can see this one is heavily obfuscated using techniques consistent with obfuscator.io, which is very on-brand for this type of attack. It's exceptionally difficult to read as is, but the npm project Synchrony can reverse many of these obfuscation transformations. 
 
 ```py title="Deobfuscation Using Synchrony"
 npx deobfuscator 44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e0.js -o 44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e0_deobf.js
 ```
 
 
-## REVERSE ENGINEERING THE JS SAMPLE
+## Reverse Engineering an In-The-Wild JS Sample
 
 From the new file, we can almost instantly see suggestions of the family/backdoor being used: 
 8085/8086/8087 - Ports are consistent with [previously documented OTTERCOOKIE infrastructure](Ottercookie.md).
@@ -24,17 +38,41 @@ We can also see the use of socket.io, and several imports confirming NodeJS (a r
 
 ![Sample Installing Necessary NPM Packages](img/nodejs_socket_io_pkg_install.png)
 
-As we go through it, we can see a crucial feature of this script - it expects to be cross-platform, and attempts to perform the same activities whether on Linux, Mac, Windows, or even WSL, and it checks for each of these. 
 
-Main features - drops 3 files, each of which has a separate purpose and effectively functions as a module. Each of these is laucnhed separately, and every 5 hours they're restarted to ensure the process isn't stale. 
+The implant exhibits explicit cross-platform awareness, accounting for Windows, macOS, Linux and WSL. Particularly noteworthy is its handling of WSL, where multiple modules attempt to collect data from the underlying Windows host despite executing within a Linux environment. This is especially relevant given the campaign's targeting of software developers, who may routinely operate across both environments.
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px;">
+
+  <figure style="margin: 0;">
+    <a href="../img/wsl_browser.png">
+      <img src="../img/wsl_browser.png" width="100%">
+    </a>
+    <figcaption>
+      Figure 2a: WSL-aware browser path resolution
+    </figcaption>
+  </figure>
+
+  <figure style="margin: 0;">
+    <a href="../img/wsl_clipboard.png">
+      <img src="../img/wsl_clipboard.png" width="100%">
+    </a>
+    <figcaption>
+      Figure 2b: WSL-aware clipboard collection
+    </figcaption>
+  </figure>
+
+</div>
+
+
+It drops 3 files, each of which has a separate purpose and effectively functions as a module. Each of these is launched separately, with a five-hour restart threshold to ensure the process isn't stale. 
 
 
 ![Ottercookie Backdoor Organization](img/ottercookie_organization.png)
 
-- **pid.1.1.lock - ldbScript:** *NodeJS script, steals waller/browser data and sends to port 8085 on the C2*
-    - Attempts to recover browser credentials using platform-specific decryption mechanisms, using powershell for DPAPI decryption of master keys on windows, secret-tool\python's secretstorage on linux, security find-generic-password on MAC. 
+- **pid.1.1.lock - ldbScript:** *Node.js script, steals wallet/browser data and sends to port 8085 on the C2*
+    - Attempts to recover browser credentials using platform-specific decryption mechanisms, using PowerShell for DPAPI decryption of master keys on windows, secret-tool\python's secretstorage on linux, security find-generic-password on MAC. 
     - Steals login.keychain-db on MAC, and uploads Brave Wallet if present. 
-    - Steals cryptowallet browser extension data, some interesting wallets below
+    - Steals cryptowallet browser extension data, some interesting wallets below.
 
 |Wallet Name| Extension ID| 
 | :---: | :---: |
@@ -42,15 +80,15 @@ Main features - drops 3 files, each of which has a separate purpose and effectiv
 |Petra Wallet|ejjladinnckdgjemekebdpeokbikhfci||
 |Sollet|fhmfendgdocmcbmfikdcogofphimnkno||
 |Ctrl / XDEFI Wallet|hmeobnfnfcmdkdcmlblgagmfpfboieaf||
-|Coinbase Wallet|nfanknocfeofbddgcijnmhnfnkdnaad||
+|Coinbase Wallet|hnfanknocfeofbddgcijnmhnfnkdnaad||
 |Bitget / BitKeep|jiidiaalihmmhddjgbnbgdfflelocpak||
 |Polkadot.js|mopnmbcafieddcagagdcbnhejhlodfdd||
 
 
-- **pid.1.2.lock - autouploadScript:** *NodeJS Script, used for exfiltration of files to port 8086 on the C2.*
+- **pid.1.2.lock - autouploadScript:** *Node.js Script, used for exfiltration of files to port 8086 on the C2.*
     - Prioritizes development project folders - GoogleDrive/OneDrive, coding projects or development directories, other than the usual Desktop/Documents/Downloads
     - Targeted files have to be under 5MB, and particularly, .config, .env, crypto-wallet files, cert files (.pem, .pfx, etc.) recovery and backup files, RSA-keys, various document files (.docx, .pdf, .db, .sqlite-db, ".old",".orig",".save",".swp"), screenshot files, images, markdown, and yaml files, among others.
-    - Runs powershell commands using Get-CimInstace or Get-PSDrive to get target drives
+    - Runs powershell commands using Get-CimInstance or Get-PSDrive to get target drives
     - Maintains a per-victim inventory of received files, by validating uploaded file metadata using HMAC-SHA256 rather than only validating contents using sha256. 
 
 
@@ -58,33 +96,51 @@ Main features - drops 3 files, each of which has a separate purpose and effectiv
 - **pid.1.3.lock aka socketScript:** *Node.js script, used to communicate with the C2 on port 8087.*
     - Installs socket.io-client for communication with the C2 by sending host info to /api/notify
     - Implant converts its configured HTTP(S) C2 URL into a corresponding WebSocket (WS/WSS) URL for Socket.IO-based communication. All five analyzed samples specify HTTP endpoints, resulting in unencrypted WebSocket connections, and all observed remote command functionality is handled through this channel
-    - Collect ClipBoard content
+    - Collect clipboard content
     - Execute arbitrary commands from C2, up to a maximum buffer size of 300MB
     - Code 102 - Directory listing, Code 107 - upload specific file to /api/upload-file endpoint, Code 108 - Upload immediate children to ldb-server, max file size 25MB
 
 
-## SIMILAR SAMPLE ANALYSIS
+## Expanding the Discovery - Analysis of Similar Samples
 
+I picked up four additional samples from MalwareBazaar, all of which exhibited the same underlying architecture once deobfuscated. We can now take this investigation in two directions - identifying similar malware samples and discovering related infrastructure.
 
-I picked up some more samples from MalwareBazaar, and they have the same structure once they're deobfuscated. We can now take this in two directions - finding similar samples, and finding similar infrastructure. 
+Interestingly, across all five samples examined, local logging was disabled for each module despite the underlying functionality being present.
 
-Interestingly, in all of the samples I examined, local on-device logging was disabled foreach module, though the functionality is present.
-
-We can see a few samples that even share the same target C2, but the u_k parameter varies, and as previous research has reported I would expect it to be an operational identifier. 
+### HMAC Authentication  
 
 The implant uses a consistent HMAC-SHA256 authentication mechanism across multiple communication routines. In the file-upload module, the HMAC authenticates the original filesystem path and timestamp rather than the contents of the file itself. Combined with the hostname and userkey headers, this provides sufficient metadata to support host-attributed file collection. Whether the server maintains a corresponding inventory cannot be established through static analysis alone.
 
-The HMAC secret varies, with one set having 'SuperStr0ngSecret@)@^' and another set having 'SuperStr0ngSecret@)@^2026!'. 
+
+Two HMAC secret variants were observed:  
+- **V1:** `SuperStr0ngSecret@)@^`  
+- **V2:** `SuperStr0ngSecret@)@^2026!`  
+
+Both variants were present among samples first submitted to VirusTotal in November 2026. Comparing the configurations of the five samples reveals several noteworthy differences.
 
 
-## DETECTION ENGINEERING AND HUNTING RULES
+
+| SHA-256 | C2 IP | `u_k` | `t` | HMAC Secret | VT First Submission (UTC) |
+|---|---|---:|---:|---|---|
+| `d17ff05fbd218d542cae5013c479b1ccddae54c3fadda958d14bc566194379ee` | 144.172.94.202 | 102 | 1 | V1 | 2026-05-15 12:39:45 |
+| `5a02afd952537b3606ea61d72aba79142e54b50c4f5820fe999113735f1462c2` | 45.61.145.161 | 101 | 1 | V2 | 2026-11-01 21:06:15 |
+| `44fe754a01619e7a354028126a1e339c5995f7ca7a8c7b9fe4975cd966c785e0` | 172.86.73.27 | 103 | 1 | V1 | 2026-11-01 21:08:03 |
+| `0a9224c015b2b468dad36d14a71278c8341d6427d2df32697854030b22925c26` | 45.61.145.161 | 109 | 1 | V2 | 2026-11-01 21:08:35 |
+| `9656b2ad9e5cb0c79549364ee844cae8c8718a2d367230b626eac0739c8ac1a5` | 144.172.118.166 | 101 | 1 | V2 | 2026-11-01 21:09:06 |
+
+Across the five samples analyzed, we identified four distinct C2 IP addresses, four distinct u_k values and two HMAC secret variants. The t parameter remained constant across all five samples.
+
+We observed both the reuse of individual u_k values across different C2 servers and multiple u_k values associated with the same C2 server. These observations are consistent with previously reported assessments of a multi-tenant architecture, as reported by [Panther Research](https://panther.com/blog/jsonspack-multi-tenant-node.js-rat-%E2%80%94-dprk-supply-chain-campaign) who identified `u_k` and `t` as an operator key and tenant/campaign identifier respectively. The precise operational significance of these identifiers remains unconfirmed. One interesting observation is that Panther's analyzed payload contained `u_k = 301` and `t = 3`, whereas all five samples in our dataset contained `t = 1` and `u_k` values in the 100–199 range. This raises the possibility of a hierarchical numbering convention, although additional samples would be necessary to substantiate this hypothesis.
 
 
-The obvious tool for easy static analysis is yara (for however long until AI-polymorphic malware takes over). Obfuscator.io foils most of standard yara - so if you were hoping to see "/api/log" or "powershell" in the original file, you won't. Strings that would ordinarily make useful YARA artifacts may be fragmented, encoded, extracted into string arrays, or reconstructed through decoder functions. Consequently, conventional literal-string matching becomes less effective - for eg. "/a" + "pi/" + "log", or "pow" + "er" + "she" + "ll" - this is designed to specifically defeat standard string searches. 
+## Detection Engineering & Developing Hunt Rules
+
+
+The obvious tool for easy static analysis is YARA (for however long until AI-polymorphic malware takes over). Obfuscator.io foils most of standard YARA - so if you were hoping to see "/api/log" or "powershell" in the original file, you won't. Strings that would ordinarily make useful YARA artifacts may be fragmented, encoded, extracted into string arrays, or reconstructed through decoder functions. Consequently, conventional literal-string matching becomes less effective - for eg. "/a" + "pi/" + "log", or "pow" + "er" + "she" + "ll" - this is designed to specifically defeat standard string searches. 
 
 However, several global identifiers remain consistent across the samples examined. This is consistent with the default configuration of javascript-obfuscator, where renameGlobals is disabled.
 
-That gives us this yara rule for the obfuscated version:
+That gives us this YARA rule for the obfuscated version:
 
 ```py title="Ottercookie JS Yara Hunt Rule"
 rule HUNT_JS_OtterCookie_Obfuscated
@@ -107,16 +163,16 @@ rule HUNT_JS_OtterCookie_Obfuscated
         $node_3 = "require("
 
     condition:
-        filesize > 2.5MB and filesize < 5MB and
+        filesize > 2560KB and filesize < 5MB and
         all of ($config_*) and
         all of ($node_*)
 }
 ```
 
 
-This works, but it's suboptimal. The better way to do this, is to have a yara rule in your pipeline that flags the usage of obfuscator.io, and then runs synchrony on the files that hit that yara rule in the first check. 
+This works, but it's suboptimal. The better way to do this, is to have a YARA rule in your pipeline that flags the usage of obfuscator.io, and then runs synchrony on the files that hit that YARA rule in the first check. 
 
-Post synchrony, we can write this yara rule which is a lot more specific:
+Post synchrony, we can write this YARA rule which is a lot more specific:
 
 ```py title="Ottercookie JS Yara Deobfuscated Rule"
 rule MAL_JS_OtterCookie_Deobfuscated
@@ -159,7 +215,7 @@ rule MAL_JS_OtterCookie_Deobfuscated
 ```
 
 
-## HUNTING RULES TO FIND ADDITIONAL INFRASTRUCTURE
+## The Search for Additional Infrastructure
 
 Now, for the next phase, we can use the different IPs we saw to construct a hunt rule for more Ottercookie C2 servers. 
 
@@ -201,7 +257,7 @@ d17ff05fbd218d542cae5013c479b1ccddae54c3fadda958d14bc566194379ee -
 144.172.94.202
 ```
 
-Modat has a number of useful searches we can use, and I've referenced some of these in my earlier hunt for the same backdoor here: <link Ottercookie backdoor>
+Modat has a number of useful searches we can use, and I've referenced some of these in my earlier hunt for the same backdoor.
 
 We can use 172.86.73.27 and we see the port 443 TLS Certificate is reused a couple of times, suggesting joint deployment:
 
@@ -247,10 +303,10 @@ fidv2="OonlH3QIFgzRrVY0SjLy3coDcX6wvWu1" && port="8087" && asn="14956"
 ![New IOCs from FOFA/Modat](img/net_new_iocs.png)
 
 
-There's many ways to find more IOCs, and even the leads I've shown here are far from fully explored - feel free to tease them all the way to the end and uncover more infrastructure.
+There are many ways to find more IOCs, and even the leads I've shown here are far from fully explored - feel free to tease them all the way to the end and uncover more infrastructure.
 
 
-# Findings and Intelligence Assessment, In Conclusion:
+## Findings and Intelligence Assessment, In Conclusion:
 
 - Multiple samples exhibit consistent modular architecture despite differences in obfuscation. 
 - Operational identifiers vary independently of underlying malware functionality. 
@@ -260,29 +316,25 @@ There's many ways to find more IOCs, and even the leads I've shown here are far 
 - Malware-derived network indicators provide a starting point for discovering potentially related infrastructure. 
 
 
-# Detection Content:
+## Detection Content
 
-**High Confidence**: 
+**High Confidence**:  
 172.86.126.227  
 172.86.83.201  
 45.61.164.93  
-167.88.172.115     
+167.88.172.115  
 144.172.86.31  
 153.75.89.4  
-144.172.64.11     
-172.86.125.165   
-45.61.164.93  
-167.88.172.115   
+144.172.64.11  
+172.86.125.165  
 167.88.172.174  
 167.88.172.28  
 172.86.125.98  
-144.172.86.31  
-153.75.89.4  
 153.75.94.94  
 172.86.73.86  
 172.86.88.23  
 172.86.90.174  
-172.86.112.158   
+172.86.112.158  
 104.194.138.28  
 45.61.182.180  
 45.61.182.138  
@@ -290,6 +342,6 @@ There's many ways to find more IOCs, and even the leads I've shown here are far 
 45.61.182.156  
 144.172.118.245    
 
-**Low Confidence**:
+**Low Confidence**:  
 104.194.154.88
 
