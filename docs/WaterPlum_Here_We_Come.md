@@ -295,7 +295,9 @@ Among these, we can filter the high confidence ones as
 1) 2 of the 3 ports matching our criteria from 8085, 8086, 8087
 2) 1 port and a known attribution on another OSINT Vendor, eg. Virustotal 
 
+```
 fidv2="OonlH3QIFgzRrVY0SjLy3coDcX6wvWu1" && port="8087" && asn="14956"
+```
 
 ![VT Results for 167.88.172.174](img/vt_result_167_88_172_174.png)
 
