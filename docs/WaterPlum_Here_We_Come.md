@@ -3,10 +3,10 @@
 
 ## Executive Summary
 - Analyzed five obfuscated JavaScript implants associated with the Contagious Interview campaign, also known as WaterPlum.
-- Identified a consistent three-module architecture responsible for credential collection, filesystem collection and remote command execution.
+- Identified a consistent three-module architecture responsible for credential collection, filesystem exfiltration and remote command execution.
 - Observed configuration differences across otherwise closely related samples, supporting previous assessments of operational segmentation.
 - Developed two YARA rules covering different stages of malware analysis.
-- Identified four malware-embedded C2 addresses and 22 additional candidate infrastructure addresses through infrastructure hunting.
+- Used four malware-embedded C2 addresses to find 22 additional candidate infrastructure addresses through infrastructure hunting.
 
 
 ## Scope And Methodology
